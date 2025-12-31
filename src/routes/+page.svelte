@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+
 	interface ParsedWord {
 		word: string;
 		pinyin: string;
@@ -186,6 +188,7 @@ Chinese sentence to parse:
 	let inputSentence = $state(sampleSentence);
 	let parsedWords = $state<ParsedWord[]>(sampleResult);
 	let isLoading = $state(false);
+	let errorMessage = $state('');
 
 	// Modal state
 	let modalOpen = $state(false);
@@ -196,12 +199,75 @@ Chinese sentence to parse:
 	let settingsOpen = $state(false);
 	let apiKey = $state('');
 
-	function handleParse() {
+	// Load API key from localStorage on mount
+	onMount(() => {
+		const savedKey = localStorage.getItem('gemini-api-key');
+		if (savedKey) {
+			apiKey = savedKey;
+		}
+	});
+
+	// Save API key to localStorage
+	function saveApiKey() {
+		localStorage.setItem('gemini-api-key', apiKey);
+		settingsOpen = false;
+	}
+
+	async function handleParse() {
+		if (!apiKey) {
+			errorMessage = 'Please set your Gemini API key in settings first.';
+			settingsOpen = true;
+			return;
+		}
+
 		isLoading = true;
-		setTimeout(() => {
-			parsedWords = sampleResult;
+		errorMessage = '';
+
+		try {
+			const response = await fetch(
+				`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+				{
+					method: 'POST',
+					headers: {
+						'Content-Type': 'application/json',
+					},
+					body: JSON.stringify({
+						contents: [
+							{
+								parts: [
+									{
+										text: geminiPrompt + inputSentence
+									}
+								]
+							}
+						],
+						generationConfig: {
+							responseMimeType: 'application/json'
+						}
+					})
+				}
+			);
+
+			if (!response.ok) {
+				const errorData = await response.json();
+				throw new Error(errorData.error?.message || 'API request failed');
+			}
+
+			const data = await response.json();
+			const textContent = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+			if (!textContent) {
+				throw new Error('No response from API');
+			}
+
+			const parsed = JSON.parse(textContent);
+			parsedWords = parsed.words;
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : 'Failed to parse sentence';
+			console.error('Parse error:', err);
+		} finally {
 			isLoading = false;
-		}, 500);
+		}
 	}
 
 	function getTypeLabel(type: string): string {
@@ -249,9 +315,9 @@ Chinese sentence to parse:
 <svelte:window onkeydown={handleKeydown} />
 
 <button class="settings-button" onclick={() => settingsOpen = true} title="Settings">
-	<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+	<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+		<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
 		<circle cx="12" cy="12" r="3"></circle>
-		<path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"></path>
 	</svg>
 </button>
 
@@ -270,6 +336,9 @@ Chinese sentence to parse:
 		<button onclick={handleParse} disabled={isLoading || !inputSentence.trim()}>
 			{isLoading ? 'Parsing...' : 'Parse'}
 		</button>
+		{#if errorMessage}
+			<p class="error-message">{errorMessage}</p>
+		{/if}
 	</section>
 
 	{#if parsedWords.length > 0}
@@ -372,6 +441,9 @@ Chinese sentence to parse:
 					placeholder="Enter your API key"
 				/>
 				<p class="api-hint">Get your API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a></p>
+				<button class="save-api-button" onclick={saveApiKey}>
+					Save
+				</button>
 			</div>
 		</div>
 	</div>
@@ -440,6 +512,15 @@ Chinese sentence to parse:
 
 	.input-section {
 		margin-bottom: 64px;
+	}
+
+	.error-message {
+		margin-top: 16px;
+		padding: 12px 16px;
+		background: #fef2f2;
+		border: 1px solid #ef4444;
+		color: #dc2626;
+		font-size: 14px;
 	}
 
 	textarea {
@@ -531,18 +612,18 @@ Chinese sentence to parse:
 		padding: 4px 6px;
 		margin: -4px -2px;
 		border-radius: 4px;
-		transition: transform 0.2s ease, font-weight 0.2s ease;
+		transition: color 0.15s ease, background-color 0.15s ease;
 		display: inline-block;
 		font-weight: 500;
 	}
 
-	.char-button:hover {
-		font-weight: 700;
-		transform: scale(1.25);
+	button.char-button:hover {
+		color: #0066cc;
+		background-color: #dbeafe;
 	}
 
-	.char-button:active {
-		transform: scale(1.1);
+	button.char-button:active {
+		background-color: #bfdbfe;
 	}
 
 	.word-pinyin {
@@ -802,5 +883,26 @@ Chinese sentence to parse:
 
 	.api-hint a:hover {
 		text-decoration: none;
+	}
+
+	.save-api-button {
+		margin-top: 20px;
+		width: 100%;
+		padding: 14px 24px;
+		font-size: 14px;
+		font-weight: 500;
+		font-family: inherit;
+		text-transform: uppercase;
+		letter-spacing: 0.1em;
+		background: #000;
+		color: #fff;
+		border: 2px solid #000;
+		cursor: pointer;
+		transition: all 0.2s;
+	}
+
+	.save-api-button:hover {
+		background: #fff;
+		color: #000;
 	}
 </style>
