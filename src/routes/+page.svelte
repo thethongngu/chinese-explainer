@@ -1,25 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-
-	interface ParsedWord {
-		word: string;
-		pinyin: string;
-		type: 'noun' | 'verb' | 'adjective' | 'adverb' | 'pronoun' | 'particle' | 'preposition' | 'conjunction' | 'quantifier' | 'phrase';
-		meaning: string;
-	}
-
-	interface CharacterDetail {
-		character: string;
-		pinyin: string;
-		meaning: string;
-		radicals: {
-			radical: string;
-			name: string;
-			meaning: string;
-			contribution: string;
-		}[];
-		contribution: string; // How this character contributes to the word
-	}
+	import { get } from 'svelte/store';
+	import { goto } from '$app/navigation';
+	import { savedCards } from '$lib/stores';
+	import type { ParsedWord, CharacterDetail, SavedCard } from '$lib/types';
 
 	// Sample data
 	const sampleSentence = "我今天去超市买了一些水果";
@@ -156,19 +140,31 @@
 	};
 
 	// Prompt template for Gemini API
-	const geminiPrompt = `You are a Chinese language expert. Parse the following Chinese sentence into its component words and phrases.
+	function getGeminiPrompt(language: string) {
+		return `You are a Chinese language expert. Parse the following Chinese sentence into its component words and phrases.
+
+IMPORTANT: All meanings, explanations, and contributions must be written in ${language}.
 
 For each word/phrase, provide:
 1. The Chinese characters
 2. Pinyin with tone marks
 3. Part of speech (noun, verb, adjective, adverb, pronoun, particle, preposition, conjunction, quantifier, or phrase)
-4. English meaning
+4. Meaning in ${language}
+
+Additionally, for EACH unique character in the sentence, provide detailed information:
+1. The character itself
+2. Pinyin with tone marks
+3. Meaning of the individual character in ${language}
+4. Radical composition: list each radical with its name (pinyin), meaning in ${language}, and how it contributes to the character
+5. How the character contributes to the word it appears in (explain in ${language})
 
 Rules:
 - Split the sentence into meaningful units that reflect proper Chinese grammar
 - Keep compound words together (e.g., 超市, 今天)
 - Identify grammatical particles (了, 的, 地, 得, etc.)
 - For phrases, explain their grammatical function
+- Provide character details for every unique character
+- All explanations must be in ${language}
 
 Respond in JSON format:
 {
@@ -177,18 +173,38 @@ Respond in JSON format:
       "word": "Chinese characters",
       "pinyin": "pinyin with tones",
       "type": "part of speech",
-      "meaning": "English meaning"
+      "meaning": "meaning in ${language}"
     }
-  ]
+  ],
+  "characters": {
+    "字": {
+      "character": "字",
+      "pinyin": "pinyin with tones",
+      "meaning": "character meaning in ${language}",
+      "radicals": [
+        {
+          "radical": "radical character",
+          "name": "radical pinyin",
+          "meaning": "radical meaning in ${language}",
+          "contribution": "how this radical contributes to the character (in ${language})"
+        }
+      ],
+      "contribution": "how this character contributes to the word (in ${language})"
+    }
+  }
 }
 
 Chinese sentence to parse:
 `;
+	}
 
 	let inputSentence = $state(sampleSentence);
 	let parsedWords = $state<ParsedWord[]>(sampleResult);
 	let isLoading = $state(false);
 	let errorMessage = $state('');
+
+	// Dynamic character details from API
+	let apiCharacterDetails = $state<Record<string, CharacterDetail>>({});
 
 	// Modal state
 	let modalOpen = $state(false);
@@ -198,18 +214,41 @@ Chinese sentence to parse:
 	// Settings state
 	let settingsOpen = $state(false);
 	let apiKey = $state('');
+	let nativeLanguage = $state('English');
 
-	// Load API key from localStorage on mount
+	const languageOptions = [
+		'English',
+		'Vietnamese',
+		'Spanish',
+		'French',
+		'German',
+		'Japanese',
+		'Korean',
+		'Portuguese',
+		'Russian',
+		'Italian',
+		'Thai',
+		'Indonesian',
+		'Hindi',
+		'Arabic'
+	];
+
+	// Load settings from localStorage on mount
 	onMount(() => {
 		const savedKey = localStorage.getItem('gemini-api-key');
 		if (savedKey) {
 			apiKey = savedKey;
 		}
+		const savedLanguage = localStorage.getItem('native-language');
+		if (savedLanguage) {
+			nativeLanguage = savedLanguage;
+		}
 	});
 
-	// Save API key to localStorage
-	function saveApiKey() {
+	// Save settings to localStorage
+	function saveSettings() {
 		localStorage.setItem('gemini-api-key', apiKey);
+		localStorage.setItem('native-language', nativeLanguage);
 		settingsOpen = false;
 	}
 
@@ -236,7 +275,7 @@ Chinese sentence to parse:
 							{
 								parts: [
 									{
-										text: geminiPrompt + inputSentence
+										text: getGeminiPrompt(nativeLanguage) + inputSentence
 									}
 								]
 							}
@@ -262,6 +301,20 @@ Chinese sentence to parse:
 
 			const parsed = JSON.parse(textContent);
 			parsedWords = parsed.words;
+			if (parsed.characters) {
+				// Normalize radicals to always be an array
+				const normalizedCharacters: Record<string, CharacterDetail> = {};
+				for (const [char, detail] of Object.entries(parsed.characters)) {
+					const charDetail = detail as CharacterDetail;
+					normalizedCharacters[char] = {
+						...charDetail,
+						radicals: Array.isArray(charDetail.radicals)
+							? charDetail.radicals
+							: charDetail.radicals ? [charDetail.radicals] : []
+					};
+				}
+				apiCharacterDetails = normalizedCharacters;
+			}
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to parse sentence';
 			console.error('Parse error:', err);
@@ -287,7 +340,8 @@ Chinese sentence to parse:
 	}
 
 	function openCharacterModal(char: string, word: ParsedWord) {
-		const detail = characterDetails[char];
+		// First check API-returned details, then fall back to static data
+		const detail = apiCharacterDetails[char] || characterDetails[char];
 		if (detail) {
 			selectedCharacter = detail;
 			selectedWord = word;
@@ -299,6 +353,34 @@ Chinese sentence to parse:
 		modalOpen = false;
 		selectedCharacter = null;
 		selectedWord = null;
+	}
+
+	function isWordSaved(word: ParsedWord): boolean {
+		const cards = get(savedCards);
+		return cards.some(c => c.word.word === word.word && c.word.pinyin === word.pinyin);
+	}
+
+	function toggleSaveWord(word: ParsedWord) {
+		savedCards.update(cards => {
+			const exists = cards.some(c => c.word.word === word.word && c.word.pinyin === word.pinyin);
+			if (exists) {
+				return cards.filter(c => !(c.word.word === word.word && c.word.pinyin === word.pinyin));
+			} else {
+				// Collect character details for this word
+				const charDetails: Record<string, CharacterDetail> = {};
+				for (const char of word.word) {
+					const detail = apiCharacterDetails[char] || characterDetails[char];
+					if (detail) {
+						charDetails[char] = detail;
+					}
+				}
+				return [...cards, {
+					word,
+					characterDetails: charDetails,
+					savedAt: Date.now()
+				}];
+			}
+		});
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
@@ -314,12 +396,23 @@ Chinese sentence to parse:
 
 <svelte:window onkeydown={handleKeydown} />
 
-<button class="settings-button" onclick={() => settingsOpen = true} title="Settings">
+<button class="saved-collection-button" onclick={() => goto('/saved')} title="Saved words">
 	<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-		<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
-		<circle cx="12" cy="12" r="3"></circle>
+		<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
 	</svg>
 </button>
+
+<div class="settings-wrapper">
+	{#if apiKey}
+		<span class="api-status-indicator" title="API key configured"></span>
+	{/if}
+	<button class="settings-button" onclick={() => settingsOpen = true} title="Settings">
+		<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+			<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+			<circle cx="12" cy="12" r="3"></circle>
+		</svg>
+	</button>
+</div>
 
 <main>
 	<header>
@@ -360,8 +453,13 @@ Chinese sentence to parse:
 						</div>
 						<div class="word-pinyin">{word.pinyin}</div>
 						<div class="word-meaning">{word.meaning}</div>
-						<button class="save-button" title="Save for review">
-							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+						<button
+							class="save-button"
+							class:saved={isWordSaved(word)}
+							title={isWordSaved(word) ? "Remove from saved" : "Save for review"}
+							onclick={() => toggleSaveWord(word)}
+						>
+							<svg width="16" height="16" viewBox="0 0 24 24" fill={isWordSaved(word) ? "currentColor" : "none"} stroke="currentColor" stroke-width="2">
 								<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
 							</svg>
 						</button>
@@ -391,6 +489,18 @@ Chinese sentence to parse:
 {#if modalOpen && selectedCharacter && selectedWord}
 	<div class="modal-overlay" onclick={closeModal} role="button" tabindex="-1" onkeydown={(e) => e.key === 'Enter' && closeModal()}>
 		<div class="modal-card" onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+			{#if selectedWord}
+				<button
+					class="modal-save"
+					class:saved={isWordSaved(selectedWord)}
+					onclick={() => toggleSaveWord(selectedWord)}
+					aria-label={isWordSaved(selectedWord) ? "Remove from saved" : "Save word"}
+				>
+					<svg width="18" height="18" viewBox="0 0 24 24" fill={isWordSaved(selectedWord) ? "currentColor" : "none"} stroke="currentColor" stroke-width="2">
+						<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+					</svg>
+				</button>
+			{/if}
 			<button class="modal-close" onclick={closeModal} aria-label="Close modal">&times;</button>
 
 			<div class="modal-header">
@@ -441,7 +551,20 @@ Chinese sentence to parse:
 					placeholder="Enter your API key"
 				/>
 				<p class="api-hint">Get your API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a></p>
-				<button class="save-api-button" onclick={saveApiKey}>
+			</div>
+
+			<div class="modal-section">
+				<h3>Native Language</h3>
+				<select class="language-select" bind:value={nativeLanguage}>
+					{#each languageOptions as lang}
+						<option value={lang}>{lang}</option>
+					{/each}
+				</select>
+				<p class="api-hint">Explanations will be shown in this language</p>
+			</div>
+
+			<div class="modal-section">
+				<button class="save-api-button" onclick={saveSettings}>
 					Save
 				</button>
 			</div>
@@ -450,11 +573,11 @@ Chinese sentence to parse:
 {/if}
 
 <style>
-	.settings-button {
+	.saved-collection-button {
 		all: unset;
 		position: fixed;
 		top: 24px;
-		right: 24px;
+		left: 24px;
 		width: 40px;
 		height: 40px;
 		display: flex;
@@ -464,6 +587,40 @@ Chinese sentence to parse:
 		cursor: pointer;
 		transition: color 0.15s ease;
 		z-index: 100;
+	}
+
+	.saved-collection-button:hover {
+		color: #000;
+	}
+
+	.settings-wrapper {
+		position: fixed;
+		top: 24px;
+		right: 24px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		z-index: 100;
+	}
+
+	.api-status-indicator {
+		width: 10px;
+		height: 10px;
+		background: #22c55e;
+		border-radius: 50%;
+		box-shadow: 0 0 6px rgba(34, 197, 94, 0.5);
+	}
+
+	.settings-button {
+		all: unset;
+		width: 40px;
+		height: 40px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		color: #999;
+		cursor: pointer;
+		transition: color 0.15s ease;
 	}
 
 	.settings-button:hover {
@@ -659,6 +816,10 @@ Chinese sentence to parse:
 		fill: #000;
 	}
 
+	.save-button.saved {
+		color: #000;
+	}
+
 	.sentence-flow {
 		padding-top: 48px;
 		border-top: 1px solid #eee;
@@ -754,6 +915,29 @@ Chinese sentence to parse:
 	}
 
 	.modal-close:hover {
+		color: #000;
+	}
+
+	.modal-save {
+		all: unset;
+		position: absolute;
+		top: 16px;
+		left: 16px;
+		width: 32px;
+		height: 32px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
+		color: #999;
+		transition: color 0.15s;
+	}
+
+	.modal-save:hover {
+		color: #000;
+	}
+
+	.modal-save.saved {
 		color: #000;
 	}
 
@@ -867,6 +1051,26 @@ Chinese sentence to parse:
 
 	.api-input::placeholder {
 		color: #999;
+	}
+
+	.language-select {
+		width: 100%;
+		padding: 14px 16px;
+		font-size: 14px;
+		font-family: inherit;
+		border: 2px solid #000;
+		background: #fff;
+		outline: none;
+		cursor: pointer;
+		transition: box-shadow 0.2s;
+		appearance: none;
+		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23000' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+		background-repeat: no-repeat;
+		background-position: right 16px center;
+	}
+
+	.language-select:focus {
+		box-shadow: 3px 3px 0 #000;
 	}
 
 	.api-hint {
