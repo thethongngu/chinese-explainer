@@ -5,6 +5,15 @@
 	import { savedCards } from '$lib/stores';
 	import type { ParsedWord, CharacterDetail, SavedCard } from '$lib/types';
 
+	// History item interface
+	interface HistoryItem {
+		id: string;
+		query: string;
+		words: ParsedWord[];
+		characters: Record<string, CharacterDetail>;
+		timestamp: number;
+	}
+
 	// Sample data
 	const sampleSentence = "我今天去超市买了一些水果";
 
@@ -216,6 +225,10 @@ Chinese sentence to parse:
 	let apiKey = $state('');
 	let nativeLanguage = $state('English');
 
+	// History state
+	let historyOpen = $state(false);
+	let history = $state<HistoryItem[]>([]);
+
 	const languageOptions = [
 		'English',
 		'Vietnamese',
@@ -243,7 +256,51 @@ Chinese sentence to parse:
 		if (savedLanguage) {
 			nativeLanguage = savedLanguage;
 		}
+		// Load history
+		const savedHistory = localStorage.getItem('query-history');
+		if (savedHistory) {
+			try {
+				history = JSON.parse(savedHistory);
+			} catch (e) {
+				console.error('Failed to parse history:', e);
+			}
+		}
 	});
+
+	// Save to history
+	function saveToHistory(query: string, words: ParsedWord[], characters: Record<string, CharacterDetail>) {
+		const newItem: HistoryItem = {
+			id: Date.now().toString(),
+			query,
+			words,
+			characters,
+			timestamp: Date.now()
+		};
+		// Remove duplicate if same query exists
+		history = [newItem, ...history.filter(h => h.query !== query)].slice(0, 50); // Keep last 50
+		localStorage.setItem('query-history', JSON.stringify(history));
+	}
+
+	// Load from history
+	function loadFromHistory(item: HistoryItem) {
+		inputSentence = item.query;
+		parsedWords = item.words;
+		apiCharacterDetails = item.characters;
+		historyOpen = false;
+	}
+
+	// Delete history item
+	function deleteHistoryItem(id: string, event: MouseEvent) {
+		event.stopPropagation();
+		history = history.filter(h => h.id !== id);
+		localStorage.setItem('query-history', JSON.stringify(history));
+	}
+
+	// Clear all history
+	function clearHistory() {
+		history = [];
+		localStorage.removeItem('query-history');
+	}
 
 	// Save settings to localStorage
 	function saveSettings() {
@@ -315,6 +372,8 @@ Chinese sentence to parse:
 				}
 				apiCharacterDetails = normalizedCharacters;
 			}
+			// Save to history
+			saveToHistory(inputSentence, parsedWords, apiCharacterDetails);
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to parse sentence';
 			console.error('Parse error:', err);
@@ -355,9 +414,14 @@ Chinese sentence to parse:
 		selectedWord = null;
 	}
 
+	// Reactive subscription to savedCards store
+	let savedCardsValue = $state<SavedCard[]>([]);
+	savedCards.subscribe(value => {
+		savedCardsValue = value;
+	});
+
 	function isWordSaved(word: ParsedWord): boolean {
-		const cards = get(savedCards);
-		return cards.some(c => c.word.word === word.word && c.word.pinyin === word.pinyin);
+		return savedCardsValue.some(c => c.word.word === word.word && c.word.pinyin === word.pinyin);
 	}
 
 	function toggleSaveWord(word: ParsedWord) {
@@ -385,7 +449,9 @@ Chinese sentence to parse:
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
-			if (settingsOpen) {
+			if (historyOpen) {
+				historyOpen = false;
+			} else if (settingsOpen) {
 				settingsOpen = false;
 			} else if (modalOpen) {
 				closeModal();
@@ -396,11 +462,19 @@ Chinese sentence to parse:
 
 <svelte:window onkeydown={handleKeydown} />
 
-<button class="saved-collection-button" onclick={() => goto('/saved')} title="Saved words">
-	<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-		<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
-	</svg>
-</button>
+<div class="left-buttons">
+	<button class="history-button" onclick={() => historyOpen = !historyOpen} title="History">
+		<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+			<circle cx="12" cy="12" r="10"></circle>
+			<polyline points="12 6 12 12 16 14"></polyline>
+		</svg>
+	</button>
+	<button class="saved-collection-button" onclick={() => goto('/saved')} title="Saved words">
+		<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+			<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+		</svg>
+	</button>
+</div>
 
 <div class="settings-wrapper">
 	{#if apiKey}
@@ -532,6 +606,40 @@ Chinese sentence to parse:
 	</div>
 {/if}
 
+<!-- History Sidebar -->
+{#if historyOpen}
+	<div class="sidebar-overlay" onclick={() => historyOpen = false} role="button" tabindex="-1" onkeydown={(e) => e.key === 'Enter' && (historyOpen = false)}></div>
+	<aside class="history-sidebar">
+		<div class="sidebar-header">
+			<h2>History</h2>
+			<button class="sidebar-close" onclick={() => historyOpen = false} aria-label="Close history">&times;</button>
+		</div>
+		<div class="sidebar-content">
+			{#if history.length === 0}
+				<p class="empty-history">No history yet</p>
+			{:else}
+				<div class="history-list">
+					{#each history as item}
+						<div class="history-item" role="button" tabindex="0" onclick={() => loadFromHistory(item)} onkeydown={(e) => e.key === 'Enter' && loadFromHistory(item)}>
+							<span class="history-query">{item.query}</span>
+							<span class="history-meta">
+								<span class="history-date">{new Date(item.timestamp).toLocaleDateString()}</span>
+								<button class="history-delete" onclick={(e) => deleteHistoryItem(item.id, e)} title="Delete">
+									<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+										<line x1="18" y1="6" x2="6" y2="18"></line>
+										<line x1="6" y1="6" x2="18" y2="18"></line>
+									</svg>
+								</button>
+							</span>
+						</div>
+					{/each}
+				</div>
+				<button class="clear-history-button" onclick={clearHistory}>Clear All</button>
+			{/if}
+		</div>
+	</aside>
+{/if}
+
 <!-- Settings Modal -->
 {#if settingsOpen}
 	<div class="modal-overlay" onclick={() => settingsOpen = false} role="button" tabindex="-1" onkeydown={(e) => e.key === 'Enter' && (settingsOpen = false)}>
@@ -573,11 +681,18 @@ Chinese sentence to parse:
 {/if}
 
 <style>
-	.saved-collection-button {
-		all: unset;
+	.left-buttons {
 		position: fixed;
 		top: 24px;
 		left: 24px;
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		z-index: 100;
+	}
+
+	.history-button {
+		all: unset;
 		width: 40px;
 		height: 40px;
 		display: flex;
@@ -586,7 +701,22 @@ Chinese sentence to parse:
 		color: #999;
 		cursor: pointer;
 		transition: color 0.15s ease;
-		z-index: 100;
+	}
+
+	.history-button:hover {
+		color: #000;
+	}
+
+	.saved-collection-button {
+		all: unset;
+		width: 40px;
+		height: 40px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		color: #999;
+		cursor: pointer;
+		transition: color 0.15s ease;
 	}
 
 	.saved-collection-button:hover {
@@ -1108,5 +1238,166 @@ Chinese sentence to parse:
 	.save-api-button:hover {
 		background: #fff;
 		color: #000;
+	}
+
+	/* History Sidebar */
+	.sidebar-overlay {
+		position: fixed;
+		inset: 0;
+		background: rgba(0, 0, 0, 0.3);
+		z-index: 900;
+		animation: fadeIn 0.2s ease;
+	}
+
+	.history-sidebar {
+		position: fixed;
+		top: 0;
+		left: 0;
+		width: 320px;
+		height: 100vh;
+		background: #fff;
+		border-right: 2px solid #000;
+		z-index: 1000;
+		display: flex;
+		flex-direction: column;
+		animation: slideIn 0.2s ease;
+	}
+
+	@keyframes slideIn {
+		from {
+			transform: translateX(-100%);
+		}
+		to {
+			transform: translateX(0);
+		}
+	}
+
+	.sidebar-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 20px 24px;
+		border-bottom: 1px solid #eee;
+	}
+
+	.sidebar-header h2 {
+		font-size: 18px;
+		font-weight: 600;
+		margin: 0;
+		color: #000;
+		text-transform: none;
+		letter-spacing: normal;
+	}
+
+	.sidebar-close {
+		all: unset;
+		width: 32px;
+		height: 32px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		font-size: 24px;
+		cursor: pointer;
+		color: #666;
+		transition: color 0.15s;
+	}
+
+	.sidebar-close:hover {
+		color: #000;
+	}
+
+	.sidebar-content {
+		flex: 1;
+		overflow-y: auto;
+		padding: 16px;
+	}
+
+	.empty-history {
+		text-align: center;
+		color: #999;
+		font-size: 14px;
+		padding: 40px 20px;
+	}
+
+	.history-list {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.history-item {
+		all: unset;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 12px 16px;
+		border: 1px solid #eee;
+		cursor: pointer;
+		transition: all 0.15s ease;
+		text-align: left;
+	}
+
+	.history-item:hover {
+		border-color: #000;
+		background: #fafafa;
+	}
+
+	.history-query {
+		font-size: 16px;
+		font-weight: 500;
+		color: #000;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.history-meta {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.history-date {
+		font-size: 12px;
+		color: #999;
+	}
+
+	.history-delete {
+		all: unset;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		height: 24px;
+		color: #ccc;
+		cursor: pointer;
+		transition: color 0.15s;
+	}
+
+	.history-delete:hover {
+		color: #ef4444;
+	}
+
+	.clear-history-button {
+		all: unset;
+		box-sizing: border-box;
+		display: block;
+		width: 100%;
+		margin-top: 16px;
+		padding: 12px;
+		text-align: center;
+		font-size: 12px;
+		font-weight: 500;
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		color: #999;
+		border: 1px solid #eee;
+		cursor: pointer;
+		transition: all 0.15s;
+	}
+
+	.clear-history-button:hover {
+		color: #ef4444;
+		border-color: #ef4444;
 	}
 </style>
