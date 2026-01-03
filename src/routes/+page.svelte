@@ -363,17 +363,29 @@ Chinese sentence to parse:
 				const normalizedCharacters: Record<string, CharacterDetail> = {};
 				for (const [char, detail] of Object.entries(parsed.characters)) {
 					const charDetail = detail as CharacterDetail;
+					let radicals: CharacterDetail['radicals'] = [];
+
+					if (Array.isArray(charDetail.radicals)) {
+						radicals = charDetail.radicals;
+					} else if (charDetail.radicals && typeof charDetail.radicals === 'object') {
+						// Handle case where radicals is an object with keys
+						radicals = Object.values(charDetail.radicals);
+					} else if (charDetail.radicals) {
+						radicals = [charDetail.radicals];
+					}
+
 					normalizedCharacters[char] = {
 						...charDetail,
-						radicals: Array.isArray(charDetail.radicals)
-							? charDetail.radicals
-							: charDetail.radicals ? [charDetail.radicals] : []
+						radicals
 					};
 				}
 				apiCharacterDetails = normalizedCharacters;
+				// Save to history
+				saveToHistory(inputSentence, parsedWords, normalizedCharacters);
+			} else {
+				// Save to history without character details
+				saveToHistory(inputSentence, parsedWords, {});
 			}
-			// Save to history
-			saveToHistory(inputSentence, parsedWords, apiCharacterDetails);
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to parse sentence';
 			console.error('Parse error:', err);
@@ -463,24 +475,24 @@ Chinese sentence to parse:
 <svelte:window onkeydown={handleKeydown} />
 
 <div class="left-buttons">
-	<button class="history-button" onclick={() => historyOpen = !historyOpen} title="History">
+	<button class="icon-button" onclick={() => historyOpen = !historyOpen} title="History">
 		<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 			<circle cx="12" cy="12" r="10"></circle>
 			<polyline points="12 6 12 12 16 14"></polyline>
 		</svg>
 	</button>
-	<button class="saved-collection-button" onclick={() => goto('/saved')} title="Saved words">
+	<button class="icon-button" onclick={() => goto('/saved')} title="Saved words">
 		<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 			<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
 		</svg>
 	</button>
 </div>
 
-<div class="settings-wrapper">
+<div class="right-buttons">
 	{#if apiKey}
 		<span class="api-status-indicator" title="API key configured"></span>
 	{/if}
-	<button class="settings-button" onclick={() => settingsOpen = true} title="Settings">
+	<button class="icon-button" onclick={() => settingsOpen = true} title="Settings">
 		<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 			<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
 			<circle cx="12" cy="12" r="3"></circle>
@@ -491,13 +503,11 @@ Chinese sentence to parse:
 <main>
 	<header>
 		<h1>Chinese Parser</h1>
-		<p class="subtitle">Split sentences into meaningful components</p>
 	</header>
-
 	<section class="input-section">
 		<textarea
 			bind:value={inputSentence}
-			placeholder="Paste Chinese sentence here..."
+			placeholder="Paste Chinese sentence here to split into meaningful components..."
 			rows="3"
 		></textarea>
 		<button onclick={handleParse} disabled={isLoading || !inputSentence.trim()}>
@@ -509,6 +519,20 @@ Chinese sentence to parse:
 	</section>
 
 	{#if parsedWords.length > 0}
+		<section class="sentence-flow">
+			<div class="flow">
+				{#each parsedWords as word, i}
+					<span class="flow-item">
+						<span class="flow-word">{word.word}</span>
+						<span class="flow-type">{getTypeLabel(word.type)}</span>
+					</span>
+					{#if i < parsedWords.length - 1}
+						<span class="flow-arrow">+</span>
+					{/if}
+				{/each}
+			</div>
+		</section>
+
 		<section class="result-section">
 			<div class="words-grid">
 				{#each parsedWords as word}
@@ -538,21 +562,6 @@ Chinese sentence to parse:
 							</svg>
 						</button>
 					</div>
-				{/each}
-			</div>
-		</section>
-
-		<section class="sentence-flow">
-			<h2>Sentence Structure</h2>
-			<div class="flow">
-				{#each parsedWords as word, i}
-					<span class="flow-item">
-						<span class="flow-word">{word.word}</span>
-						<span class="flow-type">{getTypeLabel(word.type)}</span>
-					</span>
-					{#if i < parsedWords.length - 1}
-						<span class="flow-arrow">+</span>
-					{/if}
 				{/each}
 			</div>
 		</section>
@@ -691,39 +700,7 @@ Chinese sentence to parse:
 		z-index: 100;
 	}
 
-	.history-button {
-		all: unset;
-		width: 40px;
-		height: 40px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		color: #999;
-		cursor: pointer;
-		transition: color 0.15s ease;
-	}
-
-	.history-button:hover {
-		color: #000;
-	}
-
-	.saved-collection-button {
-		all: unset;
-		width: 40px;
-		height: 40px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		color: #999;
-		cursor: pointer;
-		transition: color 0.15s ease;
-	}
-
-	.saved-collection-button:hover {
-		color: #000;
-	}
-
-	.settings-wrapper {
+	.right-buttons {
 		position: fixed;
 		top: 24px;
 		right: 24px;
@@ -733,18 +710,10 @@ Chinese sentence to parse:
 		z-index: 100;
 	}
 
-	.api-status-indicator {
-		width: 10px;
-		height: 10px;
-		background: #22c55e;
-		border-radius: 50%;
-		box-shadow: 0 0 6px rgba(34, 197, 94, 0.5);
-	}
-
-	.settings-button {
+	.icon-button {
 		all: unset;
-		width: 40px;
-		height: 40px;
+		width: 36px;
+		height: 36px;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -753,33 +722,46 @@ Chinese sentence to parse:
 		transition: color 0.15s ease;
 	}
 
-	.settings-button:hover {
+	.icon-button:hover {
 		color: #000;
+	}
+
+	.api-status-indicator {
+		width: 8px;
+		height: 8px;
+		background: #22c55e;
+		border-radius: 50%;
+		box-shadow: 0 0 6px rgba(34, 197, 94, 0.5);
 	}
 
 	main {
 		max-width: 800px;
 		margin: 0 auto;
-		padding: 80px 24px;
+		padding: 24px 24px 32px;
 	}
 
 	header {
-		margin-bottom: 64px;
+		text-align: center;
+		margin-bottom: 32px;
+		height: 36px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
 	}
 
-	h1 {
-		font-size: 48px;
+	header h1 {
+		font-size: 18px;
 		font-weight: 600;
-		letter-spacing: -0.02em;
-		margin-bottom: 8px;
+		letter-spacing: -0.01em;
+		margin: 0;
 	}
 
 	h2 {
-		font-size: 14px;
+		font-size: 12px;
 		font-weight: 500;
 		text-transform: uppercase;
 		letter-spacing: 0.1em;
-		margin-bottom: 24px;
+		margin-bottom: 16px;
 		color: #666;
 	}
 
@@ -792,13 +774,8 @@ Chinese sentence to parse:
 		color: #000;
 	}
 
-	.subtitle {
-		font-size: 18px;
-		color: #666;
-	}
-
 	.input-section {
-		margin-bottom: 64px;
+		margin-bottom: 40px;
 	}
 
 	.error-message {
@@ -856,7 +833,7 @@ Chinese sentence to parse:
 	}
 
 	.result-section {
-		margin-bottom: 64px;
+		margin-bottom: 40px;
 	}
 
 	.words-grid {
@@ -951,8 +928,7 @@ Chinese sentence to parse:
 	}
 
 	.sentence-flow {
-		padding-top: 48px;
-		border-top: 1px solid #eee;
+		margin-bottom: 32px;
 	}
 
 	.flow {
