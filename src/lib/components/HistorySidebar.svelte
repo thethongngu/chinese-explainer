@@ -1,11 +1,14 @@
 <script lang="ts">
-	import type { ParsedWord, CharacterDetail } from '$lib/types';
+	import type { ParsedWord, CharacterDetail, LyricLine } from '$lib/types';
 
 	export interface HistoryItem {
 		id: string;
 		query: string;
+		type: 'text' | 'video';
 		words: ParsedWord[];
 		characters: Record<string, CharacterDetail>;
+		lyrics?: LyricLine[];
+		videoId?: string;
 		timestamp: number;
 	}
 
@@ -39,8 +42,15 @@
 			{:else}
 				<div class="history-list">
 					{#each history as item}
-						<div class="history-item" role="button" tabindex="0" onclick={() => onLoad(item)} onkeydown={(e) => e.key === 'Enter' && onLoad(item)}>
-							<span class="history-query">{item.query}</span>
+						<div class="history-item" class:video={item.type === 'video'} role="button" tabindex="0" onclick={() => onLoad(item)} onkeydown={(e) => e.key === 'Enter' && onLoad(item)}>
+							<span class="history-query">
+								{#if item.type === 'video'}
+									<svg class="video-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+										<polygon points="5 3 19 12 5 21 5 3"></polygon>
+									</svg>
+								{/if}
+								{item.type === 'video' ? `Video: ${item.videoId}` : item.query}
+							</span>
 							<span class="history-meta">
 								<span class="history-date">{new Date(item.timestamp).toLocaleDateString()}</span>
 								<button class="history-delete" onclick={(e) => handleDelete(item.id, e)} title="Delete">
@@ -174,6 +184,18 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.video-icon {
+		flex-shrink: 0;
+		color: #666;
+	}
+
+	.history-item.video {
+		background: #fafafa;
 	}
 
 	.history-meta {

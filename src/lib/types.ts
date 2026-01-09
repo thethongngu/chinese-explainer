@@ -23,3 +23,9 @@ export interface SavedCard {
 	characterDetails: Record<string, CharacterDetail>;
 	savedAt: number;
 }
+
+export interface LyricLine {
+	startTime: number; // in seconds
+	endTime: number; // in seconds
+	text: string; // the Chinese lyric line
+}

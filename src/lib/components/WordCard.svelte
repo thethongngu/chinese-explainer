@@ -60,6 +60,7 @@
 		padding: 24px 16px 32px;
 		border: 2px solid #000;
 		background: #fff;
+		text-align: left;
 	}
 
 	.type-badge {

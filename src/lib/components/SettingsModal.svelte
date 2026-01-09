@@ -4,22 +4,26 @@
 		apiKey: string;
 		nativeLanguage: string;
 		languageOptions: string[];
+		model: string;
+		modelOptions: { value: string; label: string }[];
 		onClose: () => void;
-		onSave: (apiKey: string, nativeLanguage: string) => void;
+		onSave: (apiKey: string, nativeLanguage: string, model: string) => void;
 	}
 
-	let { open, apiKey, nativeLanguage, languageOptions, onClose, onSave }: Props = $props();
+	let { open, apiKey, nativeLanguage, languageOptions, model, modelOptions, onClose, onSave }: Props = $props();
 
 	let localApiKey = $state('');
 	let localLanguage = $state('');
+	let localModel = $state('');
 
 	$effect(() => {
 		localApiKey = apiKey;
 		localLanguage = nativeLanguage;
+		localModel = model;
 	});
 
 	function handleSave() {
-		onSave(localApiKey, localLanguage);
+		onSave(localApiKey, localLanguage, localModel);
 	}
 </script>
 
@@ -51,6 +55,16 @@
 					{/each}
 				</select>
 				<p class="api-hint">Explanations will be shown in this language</p>
+			</div>
+
+			<div class="modal-section">
+				<h3>Model</h3>
+				<select class="language-select" bind:value={localModel}>
+					{#each modelOptions as opt}
+						<option value={opt.value}>{opt.label}</option>
+					{/each}
+				</select>
+				<p class="api-hint">Select the Gemini model to use</p>
 			</div>
 
 			<div class="modal-section">

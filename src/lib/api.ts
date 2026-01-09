@@ -1,4 +1,4 @@
-import type { ParsedWord, CharacterDetail } from './types';
+import type { ParsedWord, CharacterDetail, LyricLine } from './types';
 
 function getGeminiPrompt(language: string) {
 	return `You are a Chinese language expert. Parse the following Chinese sentence into its component words and phrases.
@@ -66,10 +66,11 @@ export interface ParseResult {
 export async function parseSentence(
 	sentence: string,
 	apiKey: string,
-	nativeLanguage: string
+	nativeLanguage: string,
+	model: string = 'gemini-2.5-flash'
 ): Promise<ParseResult> {
 	const response = await fetch(
-		`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+		`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
 		{
 			method: 'POST',
 			headers: {
@@ -131,5 +132,94 @@ export async function parseSentence(
 	return {
 		words: parsed.words,
 		characters: normalizedCharacters
+	};
+}
+
+function getLyricsPrompt() {
+	return `You are an expert at transcribing Chinese song lyrics from videos.
+
+Watch this video carefully and extract ALL the Chinese lyrics/text that is sung or spoken.
+
+For each line of lyrics, provide:
+1. The exact start time (in seconds) when that line begins
+2. The exact end time (in seconds) when that line ends
+3. The complete Chinese text of that line
+
+Rules:
+- Extract the complete Chinese lyrics as they are sung/spoken
+- Keep each natural sentence or phrase together as one line
+- Be precise with timestamps (to the nearest 0.1 second if possible)
+- Include ALL lyrics from the beginning to the end of the video
+- If there are repeated sections, include them with their correct timestamps
+
+Respond in JSON format:
+{
+  "lyrics": [
+    {
+      "startTime": 0.0,
+      "endTime": 3.5,
+      "text": "Chinese lyrics line here"
+    }
+  ]
+}
+
+Important: Only output valid JSON, no additional text.`;
+}
+
+export interface LyricsResult {
+	lyrics: LyricLine[];
+}
+
+export async function extractLyrics(
+	videoUrl: string,
+	apiKey: string,
+	model: string = 'gemini-2.5-flash'
+): Promise<LyricsResult> {
+	const response = await fetch(
+		`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+		{
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+			},
+			body: JSON.stringify({
+				contents: [
+					{
+						parts: [
+							{
+								fileData: {
+									mimeType: 'video/mp4',
+									fileUri: videoUrl
+								}
+							},
+							{
+								text: getLyricsPrompt()
+							}
+						]
+					}
+				],
+				generationConfig: {
+					responseMimeType: 'application/json'
+				}
+			})
+		}
+	);
+
+	if (!response.ok) {
+		const errorData = await response.json();
+		throw new Error(errorData.error?.message || 'API request failed');
+	}
+
+	const data = await response.json();
+	const textContent = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+	if (!textContent) {
+		throw new Error('No response from API');
+	}
+
+	const parsed = JSON.parse(textContent);
+
+	return {
+		lyrics: parsed.lyrics || []
 	};
 }
